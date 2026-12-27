@@ -7,9 +7,9 @@
 
 A self-hosted Security Operations Center lab designed to collect endpoint telemetry, detect simulated attacks with custom rules, and document how each alert is triaged and tuned.
 
-> **At a glance:** 4 virtual machines · 2 monitored endpoints · 5 custom detections · 5 MITRE ATT&CK techniques · isolated host-only network
+> **At a glance:** Runs on an 8 GB host · 2 virtual machines in phase 1 · 5 custom detections designed · 5 MITRE ATT&CK techniques · isolated host-only network
 
-> **Status: work in progress.** This README describes the target design. The detection rules still need validation in the lab, the sample logs are illustrative, and the screenshots are pending.
+> **Status: work in progress.** Phase 1 (Wazuh and one Linux endpoint) is being built on a PC with 8 GB of RAM. The Windows and Kali Linux VMs are planned for phase 2, after a RAM upgrade. The detection rules still need validation in the lab, the sample logs are illustrative, and the screenshots are pending.
 
 ## Table of Contents
 
@@ -24,11 +24,11 @@ A self-hosted Security Operations Center lab designed to collect endpoint teleme
 
 ## 1. Project Overview and Objectives
 
-This project reproduces the core workflow of a SOC on a single workstation. A Kali Linux VM generates attack activity against Windows and Linux endpoints. Wazuh agents forward the resulting logs to a central server, where built-in and custom rules turn them into alerts for investigation.
+This project reproduces the core workflow of a SOC on a single workstation. Wazuh agents forward endpoint logs to a central server, where built-in and custom rules turn them into alerts for investigation. Phase 1 covers a Linux endpoint. Phase 2 adds a Windows endpoint and a Kali Linux VM for attack simulation.
 
 **Objectives**
 
-- Deploy a working SIEM and enroll Windows and Linux endpoints.
+- Deploy a working SIEM and enroll a Linux endpoint, then a Windows endpoint in phase 2.
 - Extend default logging with Sysmon, PowerShell, and file integrity monitoring.
 - Write custom detections mapped to MITRE ATT&CK, then validate them with controlled attack simulations.
 - Reduce false positives without losing coverage of the underlying technique.
@@ -51,42 +51,45 @@ This project reproduces the core workflow of a SOC on a single workstation. A Ka
 All lab traffic stays on an isolated VMware host-only network (`VMnet2`, `10.10.10.0/24`).
 
 ```text
-                 +--------------------------------------+
-                 |     Host PC: VMware Workstation      |
-                 |     Analyst browser  10.10.10.1      |
-                 +------------------+-------------------+
-                                    |
-                                    | HTTPS 443 (dashboard)
-                                    |
-   =================================+==================================
-             VMnet2 | Host-only | 10.10.10.0/24 | No internet
-   ====+================+======================+=================+=====
-       |                |                      |                 |
-+------+------+  +------+-------+  +-----------+----+  +---------+----+
-| WAZUH-SRV   |  | WIN-EP01     |  | LNX-EP01       |  | KALI-ATK     |
-| 10.10.10.10 |  | 10.10.10.20  |  | 10.10.10.30    |  | 10.10.10.50  |
-|             |  |              |  |                |  |              |
-| Manager     |  | Windows 10/11|  | Ubuntu Server  |  | Kali Linux   |
-| Indexer     |  | Wazuh agent  |  | Wazuh agent    |  | Attack tools |
-| Dashboard   |  | Sysmon       |  | auth.log, FIM  |  | No agent     |
-+------+------+  +------+-------+  +-------+--------+  +--------------+
-       ^                |                  |
-       |                |                  |
-       +----------------+------------------+
-         Agent traffic: TCP 1514 (events), TCP 1515 (enrollment)
+        +--------------------------------------+
+        |   Host PC (8 GB): VMware Workstation |
+        |   Analyst browser  10.10.10.1        |
+        +------------------+-------------------+
+                           |
+                           | HTTPS 443 (dashboard)
+                           |
+   ========================+=========================
+      VMnet2 | Host-only | 10.10.10.0/24 | No internet
+   ========+===============================+=========
+           |                               |
+   +-------+--------+              +-------+--------+
+   | WAZUH-SRV      |              | LNX-EP01       |
+   | 10.10.10.10    |              | 10.10.10.30    |
+   |                |   TCP 1514   |                |
+   | Manager        |<-------------+ Ubuntu Server  |
+   | Indexer        |   TCP 1515   | Wazuh agent    |
+   | Dashboard      |              | auth.log, FIM  |
+   +----------------+              +----------------+
+
+   Planned for phase 2:
+     WIN-EP01  10.10.10.20  Windows endpoint, Wazuh agent, Sysmon
+     KALI-ATK  10.10.10.50  Attack simulation, no agent
 ```
+
+TCP 1514 carries agent events and TCP 1515 handles agent enrollment.
 
 **Host inventory**
 
-| Host | Role | OS | IP address | vCPU / RAM |
-|---|---|---|---|---|
-| `WAZUH-SRV` | SIEM server (all-in-one) | Ubuntu Server 22.04 LTS | `10.10.10.10` | 4 / 8 GB |
-| `WIN-EP01` | Monitored endpoint | Windows 10/11 | `10.10.10.20` | 2 / 4 GB |
-| `LNX-EP01` | Monitored endpoint | Ubuntu Server 22.04 LTS | `10.10.10.30` | 1 / 2 GB |
-| `KALI-ATK` | Attack simulation | Kali Linux | `10.10.10.50` | 2 / 4 GB |
+| Host | Role | OS | IP address | vCPU / RAM | Phase |
+|---|---|---|---|---|---|
+| `WAZUH-SRV` | SIEM server (all-in-one) | Ubuntu Server 22.04 LTS | `10.10.10.10` | 2 / 4 GB | 1 |
+| `LNX-EP01` | Monitored endpoint | Ubuntu Server 22.04 LTS | `10.10.10.30` | 1 / 1 GB | 1 |
+| `WIN-EP01` | Monitored endpoint | Windows 10/11 | `10.10.10.20` | 2 / 4 GB | 2 |
+| `KALI-ATK` | Attack simulation | Kali Linux | `10.10.10.50` | 2 / 2 GB | 2 |
 
 **Design decisions**
 
+- **Resource limits:** Both phase 1 servers run without a desktop, and the Wazuh indexer heap is limited to 1 GB so the lab fits on an 8 GB host.
 - **Isolation:** Host-only networking keeps attack traffic away from the home network. A NAT adapter is attached only for updates and is disconnected before testing.
 - **Static addressing:** Fixed IPs keep agent connections stable and make alerts easy to attribute.
 - **Snapshots:** Each VM has a clean baseline snapshot and is reverted after destructive tests.
@@ -109,6 +112,13 @@ sudo systemctl status wazuh-manager wazuh-indexer wazuh-dashboard
 sudo /var/ossec/bin/agent_control -l
 ```
 
+To fit the 4 GB server, the indexer heap is limited in `/etc/wazuh-indexer/jvm.options`, followed by a restart of `wazuh-indexer`:
+
+```text
+-Xms1g
+-Xmx1g
+```
+
 ### 3.2 Log sources
 
 | Endpoint | Source | Key events | Detection value |
@@ -119,7 +129,7 @@ sudo /var/ossec/bin/agent_control -l
 | Linux | `/var/log/auth.log` | `sshd`, `sudo`, PAM | Remote access and privilege escalation |
 | Linux | Wazuh FIM | File added or modified | Changes to SSH keys and critical files |
 
-### 3.3 Windows endpoint
+### 3.3 Windows endpoint (planned, phase 2)
 
 Sysmon is installed with a community baseline configuration, extended to record LSASS access:
 
@@ -173,13 +183,13 @@ PowerShell script block logging (Event ID 4104) is enabled through Group Policy.
 
 Custom rules live in `/var/ossec/etc/rules/local_rules.xml` and use IDs from 100000 upward, the range reserved for user rules.
 
-| # | Detection | Rule ID | Level | ATT&CK technique | Log source |
-|---|---|---|---|---|---|
-| 1 | SSH brute force, then successful login | 100100, 100101 | 10, 14 | [T1110.001](https://attack.mitre.org/techniques/T1110/001/) Password Guessing | `auth.log` |
-| 2 | Windows password spraying | 100110 | 12 | [T1110.003](https://attack.mitre.org/techniques/T1110/003/) Password Spraying | Security 4625 |
-| 3 | Encoded PowerShell command | 100120 | 13 | [T1059.001](https://attack.mitre.org/techniques/T1059/001/) PowerShell | Sysmon 1 |
-| 4 | Suspicious LSASS memory access | 100130, 100131 | 14, 0 | [T1003.001](https://attack.mitre.org/techniques/T1003/001/) LSASS Memory | Sysmon 10 |
-| 5 | SSH `authorized_keys` change | 100140 | 12 | [T1098.004](https://attack.mitre.org/techniques/T1098/004/) SSH Authorized Keys | Wazuh FIM |
+| # | Detection | Rule ID | Level | ATT&CK technique | Log source | Phase |
+|---|---|---|---|---|---|---|
+| 1 | SSH brute force, then successful login | 100100, 100101 | 10, 14 | [T1110.001](https://attack.mitre.org/techniques/T1110/001/) Password Guessing | `auth.log` | 1 |
+| 2 | Windows password spraying | 100110 | 12 | [T1110.003](https://attack.mitre.org/techniques/T1110/003/) Password Spraying | Security 4625 | 2 |
+| 3 | Encoded PowerShell command | 100120 | 13 | [T1059.001](https://attack.mitre.org/techniques/T1059/001/) PowerShell | Sysmon 1 | 2 |
+| 4 | Suspicious LSASS memory access | 100130, 100131 | 14, 0 | [T1003.001](https://attack.mitre.org/techniques/T1003/001/) LSASS Memory | Sysmon 10 | 2 |
+| 5 | SSH `authorized_keys` change | 100140 | 12 | [T1098.004](https://attack.mitre.org/techniques/T1098/004/) SSH Authorized Keys | Wazuh FIM | 1 |
 
 > Sample logs below are representative and trimmed for readability. Base64 content is a harmless test string.
 
@@ -390,7 +400,7 @@ Screenshots will be added after validation. Each caption describes what the imag
 
 <!-- TODO: Save each image under screenshots/ using these file names. Hide license keys, public IPs, and personal usernames. -->
 
-**Figure 1: Agent status.** Both endpoints enrolled and active, confirming that telemetry reaches the manager.
+**Figure 1: Agent status.** The Linux endpoint enrolled and active, confirming that telemetry reaches the manager.
 
 ![Wazuh agent status](screenshots/01-agent-status.png)
 
@@ -437,7 +447,7 @@ This section lists issues expected during deployment and the planned response to
 | Sysmon events missing from Wazuh | The agent does not collect the Sysmon channel by default | Add the Sysmon `localfile` entry and restart the agent |
 | No LSASS access events | The baseline Sysmon configuration may not include process access | Add a `ProcessAccess` filter limited to `lsass.exe` |
 | Alerts out of sequence | VM clocks can drift after suspend and resume | Synchronize time on all VMs before testing |
-| Slow dashboard | The indexer competes for host memory | Allocate 8 GB to the server and shut down unused VMs |
+| Slow dashboard | The indexer competes for host memory | Limit the indexer heap to 1 GB and run only the VMs needed |
 
 ### False positive tuning
 
@@ -459,6 +469,7 @@ This section lists issues expected during deployment and the planned response to
 
 ### Future improvements
 
+- Upgrade the host to 16 GB of RAM, then add the Windows endpoint and Kali Linux VM (phase 2).
 - Add an Active Directory domain controller to detect Kerberoasting and lateral movement.
 - Deploy Suricata for network-based detection.
 - Store rules in version control with automated syntax checks.
